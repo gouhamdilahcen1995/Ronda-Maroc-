@@ -13,7 +13,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -21,7 +21,29 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Locate or Unzip Project
+        id: proj
+        run: |
+          if [ ! -f "package.json" ]; then
+            ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
+            if [ -n "$ZIP_FILE" ]; then
+              echo "Unzipping $ZIP_FILE..."
+              mkdir -p _ronda_src
+              unzip -o "$ZIP_FILE" -d _ronda_src
+            fi
+          fi
+          PKG=$(find . -maxdepth 4 -name "package.json" ! -path "*/node_modules/*" | head -n 1)
+          if [ -z "$PKG" ]; then
+            echo "ERROR: package.json not found anywhere in repo!"
+            ls -la
+            exit 1
+          fi
+          DIR=$(dirname "$PKG")
+          echo "Found project in: $DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
       - name: Install dependencies & sync Android
+        working-directory: ${{ steps.proj.outputs.dir }}
         run: |
           npm install
           if [ ! -d "android" ]; then
@@ -30,11 +52,12 @@ jobs:
           npx cap sync android
 
       - name: Decode Release Keystore
+        working-directory: ${{ steps.proj.outputs.dir }}
         run: |
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/ronda-release.jks
 
       - name: Build Signed AAB
-        working-directory: android
+        working-directory: ${{ steps.proj.outputs.dir }}/android
         run: |
           chmod +x gradlew
           ./gradlew bundleRelease \
@@ -47,4 +70,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ronda-playstore-aab
-          path: android/app/build/outputs/bundle/release/app-release.aab
+          path: ${{ steps.proj.outputs.dir }}/android/app/build/outputs/bundle/release/app-release.aab
